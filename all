@@ -1,0 +1,967 @@
+1) 8-1
+
+Experiment 8:
+Implement an authentication API using Express.js, with passwords stored as oneway-encrypted hash values. Return an appropriate message as a response.
+1. Install required packages
+npm install express mongoose bcrypt
+2. Create the project structure
+├── app.js
+├── models/
+ └── User.js
+ └── routes/
+ └── auth.js
+3. Create User Model (models/User.js)
+Use Mongoose to define the user schema.
+const mongoose = require('mongoose');
+const userSchema = new mongoose.Schema({
+ username: {
+ type: String,
+ required: true,
+ unique: true
+ },
+ password: {
+ type: String,
+ required: true
+ }
+});
+module.exports = mongoose.model('User', userSchema);
+4. Create Authentication Routes (routes/auth.js)
+Use bcrypt to hash passwords during registration and compare passwords during
+login.
+const express = require('express');
+const router = express.Router();
+const bcrypt = require('bcrypt');
+const User = require('../models/User');
+// User Registration
+router.post('/register', async (req, res) => {
+ try {
+ const { username, password } = req.body;
+ const existingUser = await User.findOne({ username });
+ if (existingUser)
+ {
+ return res.status(400).json({
+ message: 'Username already exists'
+ });
+ }
+ // Hash the password
+ const hashedPassword = await bcrypt.hash(password, 10);
+ const newUser = new User({
+ username,
+ password: hashedPassword
+ });
+ await newUser.save();
+ res.status(201).json({
+ message: 'User registered successfully'
+ });
+ } catch (error) {
+ res.status(500).json({
+ message: 'Registration failed'
+ });
+ }
+});
+// User Login
+router.post('/login', async (req, res) => {
+ try {
+ const { username, password } = req.body;
+ const user = await User.findOne({ username });
+ if (!user) {
+ return res.status(401).json({
+ message: 'Invalid username or password'
+ });
+ }
+ // Compare entered password with stored hash
+ const isMatch = await bcrypt.compare(password, user.password);
+ if (!isMatch)
+ {
+ return res.status(401).json({
+ message: 'Invalid username or password'
+ });
+ }
+ res.status(200).json({
+ message: 'Login successful'
+ });
+ } catch (error) {
+ res.status(500).json({
+ message: 'Login failed'
+ });
+ }
+});
+module.exports = router;
+5. Create the main application (app.js)
+const express = require('express');
+const mongoose = require('mongoose');
+const app = express();
+// Middleware to parse JSON data
+app.use(express.json());
+// Connect to MongoDB
+mongoose.connect('mongodb://127.0.0.1:27017/AuthDB')
+ .then(() => console.log('MongoDB connected'))
+ .catch(err => console.log(err));
+// Authentication routes
+const authRoutes = require('./routes/auth');
+app.use('/auth', authRoutes);
+// Start server
+app.listen(3000, () => { console.log('Server running on port 3000'); });
+6. Execute the application
+node app.js
+Expected output
+MongoDB connected
+Server running on port 3000
+7. Test the API using Postman
+API 1: User Registration
+ Method: POST
+ URL: http://localhost:3000/auth/register  Body → raw → JSON
+{
+ "username": "student1",
+ "password": "12345"
+}
+Response:
+{
+ "message": "User registered successfully"
+}
+API 2: User Login
+ Method: POST
+ URL: http://localhost:3000/auth/login
+ Body → raw → JSON
+{
+ "username": "student1",
+ "password": "12345"
+}
+Response:
+{
+ "message": "Login successful"
+}
+If an incorrect password is entered:
+{
+ "message": "Invalid username or password"
+}
+Note:  Verify password hashing in MongoDB
+ Mongoose automatically converts the model name User into the plural,
+lowercase collection name users. Database name: AuthDB
+Collection name: users
+
+-----------------------------------------------------------------------
+
+2) 9-2
+
+Experiment 9:
+To design and implement user authentication in an Express.js application using the
+Local Strategy of Passport.js, enabling secure verification of user credentials
+(username and password) through middleware-based authentication.
+Step 1:
+Create Project
+Step 2:
+Install Passport and bcrypt
+npm install express passport passport-local express-session bcrypt
+npm install mongoose
+Step 3: Create file…… /models/User.js
+const mongoose = require('mongoose');
+const userSchema = new mongoose.Schema({
+ username: {
+ type: String,
+ required: true,
+ unique: true
+ },
+ password: {
+ type: String,
+ required: true
+ }
+});
+module.exports = mongoose.model('User', userSchema);
+Step 4:
+Import required modules
+Create app.js and include:
+const express = require('express');
+const passport = require('passport');
+const LocalStrategy = require('passport-local').Strategy;
+const session = require('express-session');
+const bcrypt = require('bcrypt');
+const mongoose = require('mongoose');
+const User = require('./models/User');
+const app = express();
+app.use(express.urlencoded({ extended: false }));
+app.use(express.json());
+// Connect MongoDB
+mongoose.connect('mongodb://127.0.0.1:27017/PassportDB')
+ .then(() => console.log('MongoDB Connected'))
+ .catch(err => console.log(err));
+//A session maintains the login status of a user across multiple HTTP requests.
+app.use(session({
+ secret: 'collegeSecret123',
+ resave: false,
+ saveUninitialized: false
+}));
+app.use(passport.initialize());
+app.use(passport.session());
+//Understanding:
+//express-session: Creates and manages user sessions.
+//passport.initialize(): Initializes Passport middleware.
+//passport.session(): Restores authenticated user information from the
+session.
+//Configure Passport Local Strategy
+passport.use(new LocalStrategy(
+ async (username, password, done) => {
+ try {
+ const user = await User.findOne({ username });
+ if (!user) {
+ return done(null, false);
+ }
+ const valid = await bcrypt.compare(password, user.password);
+ if (!valid) {
+ return done(null, false);
+ }
+ return done(null, user);
+ } catch (err) {
+ return done(err);
+ }
+ }
+));
+//In Passport.js, done() is a callback function used to communicate the result of
+//authentication from a Passport Strategy (such as Local Strategy) back to
+Passport.
+//Configure serialization and deserialization
+// Configure serialization and deserialization
+
+passport.serializeUser((user, done) => {
+    done(null, user.id);
+});
+
+passport.deserializeUser(async (id, done) => {
+    try {
+        const user = await User.findById(id);
+        done(null, user || false);
+    } catch (err) {
+        done(err);
+    }
+});
+//Create User Registration API
+app.post('/register', async (req, res) => {
+ try {
+ const { username, password } = req.body;
+ const existingUser = await User.findOne({ username });
+ if (existingUser) {
+ return res.status(409).json({
+ message: 'Username already exists'
+ });
+ }
+ const hashedPassword = await bcrypt.hash(password, 10);
+ const newUser = new User({
+ username,
+ password: hashedPassword
+ });
+ await newUser.save();
+ res.status(201).json({
+ message: 'User registered successfully'
+ });
+ } catch (err) {
+ res.status(500).json({
+ message: 'Registration failed'
+ });
+ }
+});
+//Create Login API
+app.post('/login', passport.authenticate('local'), (req, res) => {
+ res.json({
+ message: 'Login successful',
+ username: req.user.username
+ });
+ }
+);
+//Create Protected Route
+// req.isAuthenticated() is a method provided by Passport.js to check whether
+the //current user is authenticated (logged in) or not.
+app.get('/home', (req, res) => {
+ if (req.isAuthenticated()) {
+ return res.json({
+ message: 'Welcome to Home Page',
+ username: req.user.username
+ });
+ }
+ res.status(401).json({
+ message: 'Unauthorized. Please login first.'
+ });
+});
+//Create Logout API
+app.post('/logout', (req, res, next) => {
+ req.logout(err => {
+ if (err) {
+ return next(err);
+ }
+ res.json({
+ message: 'Logout successful'
+ });
+ });
+});
+app.listen(3000, () => {
+ console.log('Server running on port 3000');
+});
+module.exports = app;
+O/P:
+Test Case 1: Register a new user
+POST
+ http://localhost:3000/register
+In Postman, select Body → raw → JSON.
+Request:
+{
+ "username": "student1",
+ "password": "123456"
+}
+Expected response:
+{
+ "message": "User registered successfully"
+}
+201 Created
+Test Case 2: Verify MongoDB
+Open MongoDB Compass and connect to:
+mongodb://127.0.0.1:27017
+Navigate to:
+PassportDB
+users
+Stored document
+{
+ "_id": "MongoDB generated ID",
+ "username": "student1",
+ "password": "$2b$10$..."
+}
+Password is stored as a hash, not plain text.
+Test Case 3: Login with correct credentials
+POST
+ http://localhost:3000/login
+Request:
+{
+ "username": "student1",
+ "password": "123456"
+}
+Expected response:
+{
+ "message": "Login successful",
+ "username": "student1"
+}
+200 OK
+Postman automatically stores the session cookie. Use the same Postman cookie jar
+for subsequent requests.
+Test Case 4: Login with incorrect password
+POST
+ http://localhost:3000/login
+Request:
+{
+ "username": "student1",
+ "password": "wrong123"
+}
+Expected response:
+{
+ "status": "Unauthorized"
+}
+401 Unauthorized
+Note: Passport's default failure response is a 401 status with an empty response
+body. To obtain the JSON shown above, configure a custom authentication callback
+or failure handler. The status code is the important expected result.
+Test Case 5: Access protected route
+GET
+ http://localhost:3000/home
+Use the same Postman session after successful login.
+Expected response:
+{
+ "message": "Welcome to Home Page",
+ "username": "student1"
+}
+Test Case 6: Logout
+POST
+ http://localhost:3000/logout
+Expected response:
+{
+ "message": "Logout successful"
+}
+Test Case 7: Access home after logout
+GET
+ http://localhost:3000/home
+Expected response:
+{
+ "message": "Unauthorized. Please login first."
+}
+
+
+------------------------------------------------------------------------
+
+3) 10-3
+
+Experiment 10
+Design and implement role-based routing access in an Express.js application using
+middleware, enabling authorization of users based on their roles (such as admin and
+user) to control access to specific routes and ensure secure resource handling.
+Step 1: Create new project
+Step 2: Install
+npm install express mongoose passport passport-local express-session bcrypt
+Step 3:
+NewProject/
+├── models/
+ └── User.js
+ └── Student.js
+├── middleware/
+ └── authorize.js
+├── config/
+ └── passport.js
+├── app.js
+ └── package.json
+Step 4: Create User Model
+Create models/User.js
+const mongoose = require('mongoose');
+const userSchema = new mongoose.Schema({
+ username: {
+ type: String,
+ required: true,
+ unique: true
+ },
+ password: {
+ type: String,
+ required: true
+ },
+ role: {
+ type: String,
+ enum: ['admin', 'user'],
+ default: 'user'
+ }
+});
+module.exports = mongoose.model('User', userSchema);
+// In Mongoose, enum (Enumeration) is a validation property used to restrict a field
+to a predefined set of allowed values.
+Student.js
+Create models/Student.js
+const mongoose = require('mongoose');
+const studentSchema = new mongoose.Schema({
+ usn: {
+ type: String,
+ required: true,
+ unique: true
+ },
+ name: {
+ type: String,
+ required: true
+ },
+ branch: {
+ type: String,
+ required: true
+ },
+ semester: {
+ type: Number,
+ required: true
+ }
+});
+module.exports = mongoose.model('Student', studentSchema);
+Step 5: Configure Passport Authentication
+Create config/passport.js.
+const LocalStrategy = require('passport-local').Strategy;
+const bcrypt = require('bcrypt');
+const User = require('../models/User');
+module.exports = function(passport) { passport.use(new LocalStrategy(
+ async (username, password, done) => {
+ try {
+ const user = await User.findOne({ username });
+ if (!user) {
+ return done(null, false);
+ }
+ const match = await bcrypt.compare(password, user.password );
+ if (!match) {
+ return done(null, false);
+ }
+ return done(null, user);
+ } catch (err) {
+ return done(err);
+ }
+ }
+ ));
+ passport.serializeUser((user, done) => {
+ done(null, user.id);
+ });
+ passport.deserializeUser(async (id, done) => {
+ try {
+ const user = await User.findById(id);
+ done(null, user);
+ } catch (err) {
+ done(err);
+ }
+ });
+};
+Step 6: Create Authorization Middleware
+Create middleware/authorize.js.
+// The rest parameter (…) collects multiple arguments into a single array.
+function authorize(...allowedRoles)
+{
+ return function(req, res, next)
+ {
+ if (!req.isAuthenticated())
+ {
+ return res.status(401).json({ message: "Please login first" });
+ }
+ if (!allowedRoles.includes(req.user.role)) {
+ return res.status(403).json({ message: "Access denied. Insufficient
+permissions"});
+ }
+ next();
+ };
+}
+module.exports = authorize;
+Step 7: in app.js implement express routes
+const express = require('express');
+const mongoose = require('mongoose');
+const session = require('express-session');
+const passport = require('passport');
+const bcrypt = require('bcrypt');
+const User = require('./models/User');
+const Student = require('./models/Student');
+const authorize = require('./middleware/authorize');
+const app = express();
+// MongoDB connection
+mongoose.connect('mongodb://127.0.0.1:27017/CollegeDB')
+.then(() => console.log("MongoDB Connected"))
+.catch(err => console.log(err));
+// Middleware
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+// Session configuration
+app.use(session({
+ secret: process.env.SESSION_SECRET || 'collegeSecret123',
+ resave: false,
+ saveUninitialized: false
+}));
+// Passport configuration
+require('./config/passport')(passport);
+// Go to the passport.js configuration file, take the exported function, and execute it
+by //passing the Passport object so that authentication strategies can be configured.
+app.use(passport.initialize());
+app.use(passport.session());
+// User registration
+app.post('/register', async (req, res) => {
+ try {
+ const hashedPassword = await bcrypt.hash( req.body.password, 10 );
+ const user = new User({
+ username: req.body.username,
+ password: hashedPassword,
+ role: 'user'
+ //role: req.body.role
+ });
+ await user.save();
+ res.json({
+ message: "User registered successfully"
+ });
+ } catch (err) {
+ res.status(400).json({ message: "Registration failed" });
+ }
+});
+// Login
+app.post('/login', passport.authenticate('local'), (req, res) => {
+ res.json({
+ message: "Login successful",
+ username: req.user.username,
+ role: req.user.role
+ });
+ }
+);
+// Public route
+app.get('/', (req, res) => { res.send("Welcome to College Management System");});
+// Admin-only route
+app.get('/admin', authorize('admin'), (req, res) => {
+ res.json({message: "Welcome Admin. You can manage student records." });
+});
+// Add Student admin only
+app.post('/students', authorize('admin'), async (req, res) => {
+ try {
+ const student = new Student({
+ usn: req.body.usn,
+ name: req.body.name,
+ branch: req.body.branch,
+ semester: req.body.semester
+ });
+ await student.save();
+ res.json({
+ message: "Student added successfully",
+ student: student
+ });
+ } catch (err) {
+ res.status(400).json({
+ message: "Student insertion failed"
+ });
+ }
+});
+// View all students - Admin and User
+app.get('/students', authorize('admin', 'user'), async (req, res) => {
+ try {
+ const students = await Student.find();
+ res.json({
+ message: "Student records retrieved successfully",
+ students: students
+ });
+ } catch (err) {
+ res.status(500).json({
+ message: "Error retrieving student records"
+ });
+ }
+});
+// Delete Student - Admin only
+app.delete('/students/:id', authorize('admin'), async (req, res) => {
+ try {
+ const student = await Student.findByIdAndDelete(req.params.id);
+ if (!student) {
+ return res.status(404).json({
+ message: "Student not found"
+ });
+ }
+ res.json({
+ message: "Student record deleted successfully",
+ deletedStudent: student
+ });
+ } catch (err) {
+ res.status(500).json({
+ message: "Error deleting student record"
+ });
+ }
+});
+// Logout
+app.post('/logout', (req, res, next) => {
+ req.logout((err) => {
+ if (err) {
+ return next(err);
+ }
+ req.session.destroy(() => {
+ res.json({
+ message: "Logged out successfully" });
+ });
+ });
+});
+// Start server
+app.listen(3000, () => {
+ console.log("Server running at http://localhost:3000");
+});
+module.exports = app;
+Output:
+Testing Using Postman
+Register a normal user:
+POST : http://localhost:3000/register
+Body → raw → JSON:
+{
+ "username": "rkr",
+ "password": "student123"
+}
+Login:
+POST: http://localhost:3000/login
+{
+ "username": "rkr",
+ "password": "student123"
+}
+Postman should retain the session cookie after successful login.
+Test : Add a student
+POST
+http://localhost:3000/students
+Body → raw → JSON:
+{
+ "usn": "4VV23IS001",
+ "name": "Ravi",
+ "branch": "ISE",
+ "semester": 6
+}
+Expected response:
+{
+ "message": "Student added successfully"
+}
+Test View students
+GET
+http://localhost:3000/students
+Expected response:
+{
+ "message": "Student records retrieved successfully",
+ "students": [
+ {
+ "_id": "674abc123456789012345678",
+ "usn": "4VV23IS001",
+ "name": "Ravi",
+ "branch": "ISE",
+ "semester": 6
+ }
+ ]
+}
+Now test the following routes (After register, & login):
+Test HTTP method URL Expected result
+1 GET / Welcome message
+2 GET /admin 403 for user
+3 GET /students Access granted
+4 DELETE /students/101 403 for user
+5 GET /admin Access granted for
+admin
+6 DELETE /students/101 Access granted for
+admin
+7 GET /admin 401 without login
+Try for ADMIN related HTTP methods.
+Delete the student records, upload the student records 	
+
+------------------------------------------------------------------------
+
+
+4) 11-4
+
+Experiment 11
+Implement traditional server-based session management using Express.js, wherein
+user session data is stored and maintained on the server to enable stateful
+authentication and secure tracking of user interactions across multiple HTTPrequests.
+Solutions:
+Step 1: Create Project
+Step 2: Install required modules
+npm install express express-session
+Step 3: In App.js
+const express = require('express');
+const session = require('express-session');
+const app = express();
+// Middleware to read form data
+app.use(express.urlencoded({ extended: true }));
+// Session configuration
+app.use(session({
+ secret: 'mySecretKey',
+ resave: false,
+ saveUninitialized: false,
+ cookie: {
+ maxAge: 60000, // 1 minute
+ httpOnly: true
+ }
+}));
+// Login page
+app.get('/', (req, res) => {
+ res.send(`
+ <h2>User Login</h2>
+ <form method="POST" action="/login">
+ Username: <input type="text" name="username" required>
+ <br><br>
+ Password: <input type="password" name="password" required>
+ <br><br>
+ <button type="submit">Login</button>
+ </form>
+ `);
+});
+// Login route
+app.post('/login', (req, res) => { const { username, password } = req.body;
+ // Demo authentication
+ if (username === 'admin' && password === '1234')
+ {
+ // Create a new session ID after authentication
+ req.session.regenerate((err) => {
+ if (err) return res.send('Session error');
+ req.session.username = username;
+ req.session.visits = 0;
+ res.redirect('/dashboard');
+ });
+ } else {
+ res.send('Invalid username or password');
+ }
+});
+// Dashboard route
+app.get('/dashboard', (req, res) => {
+ if (req.session.username) {
+ req.session.visits++;
+ res.send(`
+ <h2>Welcome ${req.session.username}</h2>
+ <p>You are successfully logged in.</p>
+ <p>Number of visits: ${req.session.visits}</p>
+ <a href="/dashboard">Refresh Dashboard</a>
+ <br><br>
+ <a href="/logout">Logout</a>
+ `);
+ } else {
+ res.send('Please login first. <a href="/">Login</a>');
+ }
+});
+// Logout route
+app.get('/logout', (req, res) => {
+ req.session.destroy((err) => {
+ if (err) {
+ return res.send('Unable to logout');
+ }
+ res.clearCookie('connect.sid');
+ res.send('Logged out successfully! <a href="/">Login Again</a>');
+ });
+});
+// Start server
+app.listen(3000, () => {
+ console.log('Server running at http://localhost:3000');
+});
+module.exports = app;
+Output:
+Login (admin and 1234)
+Dashboard—no. of visits
+Cokkie test above 1 min
+Logout
+
+
+---------------------------------------------------------------------
+5) 12-5
+
+Experiment 12
+To design and develop a secure session management system using JSON Web
+Tokens (JWT) in Express.js, enabling user authentication, token generation, and
+validation for protected routes without maintaining server-side session data.
+Solution
+STEP 1: Create a New Express.js Project
+STEP 2: Install Dependencies
+npm install express jsonwebtoken bcrypt
+STEP 3:
+App.js
+const express = require('express');
+const authRoutes = require('./routes/authRoutes');
+const app = express();
+app.use(express.json());
+app.use('/', authRoutes);
+app.listen(3000, () => {
+ console.log('Server running on port 3000');
+});
+module.exports = app;
+Step 4: Create routes/authRoutes.js
+This file handles user registration, login, JWT generation, and protected route
+access.
+authRoutes.js
+const express = require('express');
+const jwt = require('jsonwebtoken');
+const bcrypt = require('bcrypt');
+const router = express.Router();
+const SECRET_KEY = 'mySecretKeyVVCE';
+// Temporary user storage in array
+let users = [];
+// User Registration
+router.post('/register', async (req, res) => {
+ const { username, password } = req.body;
+ const hashedPassword = await bcrypt.hash(password, 10);
+ users.push({
+ username,
+ password: hashedPassword
+ });
+// stores the user details in the array
+ res.json({ message: 'User registered successfully' });
+});
+// User Login
+router.post('/login', async (req, res) => {
+ const { username, password } = req.body;
+ const user = users.find(u => u.username === username);
+// u.username represents the username stored in current user object (or) in usersarray
+// u → Represents the current user object.
+// u.username → Username stored in the array.
+// username → Username entered during login.
+// === → Compares two values.
+// user → Stores the matching user object
+ if (!user) {
+ return res.status(401).json({
+ message: 'Invalid username or password'
+ });
+ }
+ const validPassword = await bcrypt.compare(
+ password,
+ user.password //matched user password encrypted
+ );
+ if (!validPassword) {
+ return res.status(401).json({
+ message: 'Invalid username or password'
+ });
+ }
+ // Generate JWT
+ const token = jwt.sign(
+ { username: user.username },
+ SECRET_KEY,
+ { expiresIn: '1h' }
+ );
+ res.json({
+ message: 'Login successful',
+ token: token
+ });
+});
+// Protected Route
+const authMiddleware = require('../middleware/authMiddleware');
+router.get('/profile', authMiddleware, (req, res) => {
+ res.json({
+ message: 'Access granted',
+ user: req.user
+ });
+});
+module.exports = router;
+Step 5: Create middleware/authMiddleware.js
+This middleware validates the JWT before allowing access to protected routes.
+authMiddleware.js
+const jwt = require('jsonwebtoken');
+const SECRET_KEY = 'mySecretKeyVVCE';
+function authMiddleware(req, res, next) {
+ const authHeader = req.headers['authorization'];
+//result is variable takes value..[Authorization: Bearer eyJhbGciOiJIUzI1Ni….
+ const token = authHeader && authHeader.split(' ')[1];
+//split(' ') separates the word Bearer and the token.
+//[1] extracts the actual JWT.
+//If the header is missing, the token becomes undefined.
+ if (!token) {
+ return res.status(401).json({
+ message: 'Access denied. Token missing.'
+ });
+ }
+ try {
+ const decoded = jwt.verify(token, SECRET_KEY);
+ //Verifies the token using the secret key.
+ //Checks the token signature and expiration.
+ //Returns decoded payload if verification succeeds.
+ req.user = decoded;
+//Stores the decoded user information in request object and can access it by
+req.user
+ next();
+ } catch (error) {
+ res.status(403).json({
+ message: 'Invalid or expired token'
+ });
+ }
+}
+module.exports = authMiddleware;
+OUTPUT:
+1. User Registration
+POST
+http://localhost:3000/register
+Select Body → raw → JSON.
+{
+ "username": "admin",
+ "password": "admin123"
+}
+Expected response:
+{
+ "message": "User registered successfully"
+}
+2. User Login
+POST
+http://localhost:3000/login
+Body → raw → JSON.
+{
+ "username": "admin",
+ "password": "admin123"
+}
+Expected response:
+{
+ "message": "Login successful",
+ "token": "eyJhbGciOiJIUzI1NiIs..."
+}
+Copy the generated JWT token.
+3. Access Protected Route
+GET
+http://localhost:3000/profile
+ Select Authorization.  Choose Bearer Token.  Paste the JWT token generated during login.
+Expected response:
+{
+ "message": "Access granted",
+ "user": {
+ "username": "admin",
+ "iat": 1796460000,
+ "exp": 1796463600
+ }
+}
+The iat and exp values represent token issue time and expiry time.
+4. Access Without Token
+GET
+http://localhost:3000/profile
+Do not provide any token.
+Expected response:
+{
+ "message": "Access denied. Token missing."
+}
+5. Access With Invalid Token
+Provide an incorrect token under Authorization → Bearer Token.
+Expected response:
+{
+ "message": "Invalid or expired token"
+}
